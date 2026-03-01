@@ -8,10 +8,40 @@
 
 import { IDL } from '@icp-sdk/core/candid';
 
-export const idlService = IDL.Service({});
+export const HistoryEntry = IDL.Record({
+  'value' : IDL.Float64,
+  'savedAt' : IDL.Text,
+});
+
+export const idlService = IDL.Service({
+  'clearDay' : IDL.Func([IDL.Text], [], []),
+  'getAllData' : IDL.Func(
+      [],
+      [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Vec(HistoryEntry)))],
+      ['query'],
+    ),
+  'resetAll' : IDL.Func([], [], []),
+  'saveDayEntry' : IDL.Func([IDL.Text, IDL.Float64, IDL.Text], [], []),
+});
 
 export const idlInitArgs = [];
 
-export const idlFactory = ({ IDL }) => { return IDL.Service({}); };
+export const idlFactory = ({ IDL }) => {
+  const HistoryEntry = IDL.Record({
+    'value' : IDL.Float64,
+    'savedAt' : IDL.Text,
+  });
+  
+  return IDL.Service({
+    'clearDay' : IDL.Func([IDL.Text], [], []),
+    'getAllData' : IDL.Func(
+        [],
+        [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Vec(HistoryEntry)))],
+        ['query'],
+      ),
+    'resetAll' : IDL.Func([], [], []),
+    'saveDayEntry' : IDL.Func([IDL.Text, IDL.Float64, IDL.Text], [], []),
+  });
+};
 
 export const init = ({ IDL }) => { return []; };

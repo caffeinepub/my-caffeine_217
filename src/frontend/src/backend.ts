@@ -89,10 +89,74 @@ export class ExternalBlob {
         return this;
     }
 }
+export interface HistoryEntry {
+    value: number;
+    savedAt: string;
+}
 export interface backendInterface {
+    clearDay(date: string): Promise<void>;
+    getAllData(): Promise<Array<[string, Array<HistoryEntry>]>>;
+    resetAll(): Promise<void>;
+    saveDayEntry(date: string, value: number, savedAt: string): Promise<void>;
 }
 export class Backend implements backendInterface {
     constructor(private actor: ActorSubclass<_SERVICE>, private _uploadFile: (file: ExternalBlob) => Promise<Uint8Array>, private _downloadFile: (file: Uint8Array) => Promise<ExternalBlob>, private processError?: (error: unknown) => never){}
+    async clearDay(arg0: string): Promise<void> {
+        if (this.processError) {
+            try {
+                const result = await this.actor.clearDay(arg0);
+                return result;
+            } catch (e) {
+                this.processError(e);
+                throw new Error("unreachable");
+            }
+        } else {
+            const result = await this.actor.clearDay(arg0);
+            return result;
+        }
+    }
+    async getAllData(): Promise<Array<[string, Array<HistoryEntry>]>> {
+        if (this.processError) {
+            try {
+                const result = await this.actor.getAllData();
+                return result;
+            } catch (e) {
+                this.processError(e);
+                throw new Error("unreachable");
+            }
+        } else {
+            const result = await this.actor.getAllData();
+            return result;
+        }
+    }
+    async resetAll(): Promise<void> {
+        if (this.processError) {
+            try {
+                const result = await this.actor.resetAll();
+                return result;
+            } catch (e) {
+                this.processError(e);
+                throw new Error("unreachable");
+            }
+        } else {
+            const result = await this.actor.resetAll();
+            return result;
+        }
+    }
+    async saveDayEntry(arg0: string, arg1: number, arg2: string): Promise<void> {
+        if (this.processError) {
+            try {
+                const result = await this.actor.saveDayEntry(arg0, arg1, arg2);
+                return result;
+            } catch (e) {
+                this.processError(e);
+                throw new Error("unreachable");
+            }
+        } else {
+            const result = await this.actor.saveDayEntry(arg0, arg1, arg2);
+            return result;
+        }
+    }
 }
 export interface CreateActorOptions {
     agent?: Agent;

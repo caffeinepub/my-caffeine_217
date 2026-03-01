@@ -33,6 +33,7 @@ import {
   Clock,
   Download,
   History,
+  Loader2,
   RotateCcw,
   Save,
   Trash2,
@@ -40,8 +41,10 @@ import {
   TrendingUp,
   Upload,
 } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import type { HistoryEntry, backendInterface } from "./backend";
+import { useActor } from "./hooks/useActor";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -94,17 +97,70 @@ const LAST_YEAR_VALUES: Record<string, number> = {
 
 const TOTAL_LAST_YEAR = 38900.6;
 
+// Seed история за 1 март — записи от деня на старта
+const SEED_MARCH1_HISTORY: DayEntry[] = [
+  { savedAt: "2026-03-01T09:16:50.000Z", value: 1543.0 },
+  { savedAt: "2026-03-01T09:23:00.000Z", value: 1552.0 },
+  { savedAt: "2026-03-01T09:32:24.000Z", value: 1774.0 },
+  { savedAt: "2026-03-01T09:36:23.000Z", value: 1860.0 },
+  { savedAt: "2026-03-01T09:37:35.000Z", value: 1908.0 },
+  { savedAt: "2026-03-01T09:40:02.000Z", value: 1938.0 },
+  { savedAt: "2026-03-01T09:43:47.000Z", value: 1989.0 },
+];
+
 const DEFAULT_STATE: AppState = {
-  days: MARCH_DATES.map((date) => ({
-    date,
-    current: null,
-    lastYear: LAST_YEAR_VALUES[date] ?? null,
-    savedAt: null,
-    history: [],
-  })),
+  days: MARCH_DATES.map((date) => {
+    const history = date === "2026-03-01" ? SEED_MARCH1_HISTORY : [];
+    const lastEntry = history.length > 0 ? history[history.length - 1] : null;
+    return {
+      date,
+      current: lastEntry?.value ?? null,
+      lastYear: LAST_YEAR_VALUES[date] ?? null,
+      savedAt: lastEntry?.savedAt ?? null,
+      history,
+    };
+  }),
   totalLastYear: TOTAL_LAST_YEAR,
   selectedDate: "2026-03-01",
 };
+
+// ── Backend helpers ───────────────────────────────────────────────────────────
+
+function buildStateFromBackendData(
+  backendData: Array<[string, Array<HistoryEntry>]>,
+): AppState {
+  const historyMap = new Map<string, DayEntry[]>();
+  for (const [date, entries] of backendData) {
+    historyMap.set(
+      date,
+      entries.map((e) => ({ savedAt: e.savedAt, value: e.value })),
+    );
+  }
+  return {
+    days: MARCH_DATES.map((date) => {
+      let history = historyMap.get(date) ?? [];
+
+      // Ако 1 март няма записи в бекенда, зареди seed данните
+      if (date === "2026-03-01" && history.length === 0) {
+        history = SEED_MARCH1_HISTORY;
+      }
+
+      const sorted = [...history].sort(
+        (a, b) => new Date(a.savedAt).getTime() - new Date(b.savedAt).getTime(),
+      );
+      const lastEntry = sorted[sorted.length - 1] ?? null;
+      return {
+        date,
+        current: lastEntry?.value ?? null,
+        lastYear: LAST_YEAR_VALUES[date] ?? null,
+        savedAt: lastEntry?.savedAt ?? null,
+        history: sorted,
+      };
+    }),
+    totalLastYear: TOTAL_LAST_YEAR,
+    selectedDate: "2026-03-01",
+  };
+}
 
 // ── Core Functions ────────────────────────────────────────────────────────────
 
@@ -131,13 +187,34 @@ function loadFromStorage(): AppState {
       }
     }
     return {
-      days: MARCH_DATES.map((date) => ({
-        date,
-        current: currentMap.get(date) ?? null,
-        lastYear: LAST_YEAR_VALUES[date] ?? null,
-        savedAt: savedAtMap.get(date) ?? null,
-        history: historyMap.get(date) ?? [],
-      })),
+      days: MARCH_DATES.map((date) => {
+        const history = historyMap.get(date) ?? [];
+        // Ако 1 март няма записи в localStorage, зареди seed данните
+        const finalHistory =
+          date === "2026-03-01" && history.length === 0
+            ? SEED_MARCH1_HISTORY
+            : history;
+        const lastEntry =
+          finalHistory.length > 0
+            ? [...finalHistory].sort(
+                (a, b) =>
+                  new Date(b.savedAt).getTime() - new Date(a.savedAt).getTime(),
+              )[0]
+            : null;
+        return {
+          date,
+          current:
+            currentMap.get(date) !== undefined
+              ? (currentMap.get(date) ?? null)
+              : (lastEntry?.value ?? null),
+          lastYear: LAST_YEAR_VALUES[date] ?? null,
+          savedAt:
+            savedAtMap.get(date) !== undefined
+              ? (savedAtMap.get(date) ?? null)
+              : (lastEntry?.savedAt ?? null),
+          history: finalHistory,
+        };
+      }),
       totalLastYear: TOTAL_LAST_YEAR,
       selectedDate: parsed.selectedDate ?? "2026-03-01",
     };
@@ -483,13 +560,169 @@ function DayHistory({ day }: DayHistoryProps) {
   );
 }
 
+// ── Password Gate ─────────────────────────────────────────────────────────────
+
+const PASSWORD = "1234";
+const AUTH_KEY = "promo-tracker-auth";
+
+function PasswordGate({ onUnlock }: { onUnlock: () => void }) {
+  const [input, setInput] = useState("");
+  const [error, setError] = useState(false);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (input === PASSWORD) {
+      sessionStorage.setItem(AUTH_KEY, "1");
+      onUnlock();
+    } else {
+      setError(true);
+      setInput("");
+      setTimeout(() => setError(false), 2000);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-background flex items-center justify-center px-4">
+      <Toaster position="top-right" theme="dark" />
+      <Card className="w-full max-w-sm shadow-card border-border">
+        <CardHeader className="pb-4 text-center">
+          <div className="w-12 h-12 rounded-xl bg-primary/20 flex items-center justify-center mx-auto mb-3">
+            <BarChart3 className="w-6 h-6 text-primary" />
+          </div>
+          <CardTitle className="font-display text-xl">Промо Трекер</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Въведи паролата за достъп
+          </p>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <Input
+              type="password"
+              placeholder="Парола"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              className={`bg-input border-border font-mono text-center text-lg tracking-widest ${error ? "border-destructive" : ""}`}
+              autoFocus
+            />
+            {error && (
+              <p className="text-xs text-destructive text-center">
+                Грешна парола. Опитай отново.
+              </p>
+            )}
+            <Button
+              type="submit"
+              className="w-full bg-primary text-primary-foreground hover:bg-primary/90"
+            >
+              Влез
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 // ── Main App ───────────────────────────────────────────────────────────────────
 
 export default function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    return sessionStorage.getItem(AUTH_KEY) === "1";
+  });
+
+  if (!isAuthenticated) {
+    return <PasswordGate onUnlock={() => setIsAuthenticated(true)} />;
+  }
+
+  return <AuthenticatedApp />;
+}
+
+function AuthenticatedApp() {
+  const { actor, isFetching: isActorFetching } = useActor();
   const [state, setState] = useState<AppState>(() => loadFromStorage());
   const [currentInput, setCurrentInput] = useState<string>("");
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const hasLoadedFromBackend = useRef(false);
+
+  // Load data from backend once actor is ready
+  useEffect(() => {
+    if (isActorFetching || !actor) return;
+    if (hasLoadedFromBackend.current) return;
+    hasLoadedFromBackend.current = true;
+
+    async function loadFromBackend(a: backendInterface) {
+      try {
+        const backendData = await a.getAllData();
+        const march1Entries = backendData.find(([d]) => d === "2026-03-01");
+
+        // Ако 1 март няма записи в бекенда, синхронизираме seed данните
+        if (!march1Entries || march1Entries[1].length === 0) {
+          const seedOps = SEED_MARCH1_HISTORY.map((e) =>
+            a.saveDayEntry("2026-03-01", e.value, e.savedAt),
+          );
+          await Promise.all(seedOps);
+          // Reload after seeding
+          const freshData = await a.getAllData();
+          const newState = buildStateFromBackendData(freshData);
+          const localState = loadFromStorage();
+          newState.selectedDate = localState.selectedDate;
+          setState(newState);
+          saveToStorage(newState);
+          const selDay = newState.days.find(
+            (d) => d.date === newState.selectedDate,
+          );
+          setCurrentInput(
+            selDay?.current !== null && selDay?.current !== undefined
+              ? String(selDay.current)
+              : "",
+          );
+        } else {
+          const newState = buildStateFromBackendData(backendData);
+          // Preserve selectedDate from localStorage if available
+          const localState = loadFromStorage();
+          newState.selectedDate = localState.selectedDate;
+          setState(newState);
+          saveToStorage(newState);
+          // Sync current input for selected day
+          const selDay = newState.days.find(
+            (d) => d.date === newState.selectedDate,
+          );
+          setCurrentInput(
+            selDay?.current !== null && selDay?.current !== undefined
+              ? String(selDay.current)
+              : "",
+          );
+        }
+      } catch (err) {
+        console.error("Backend load failed:", err);
+        toast.warning(
+          "Не може да се свърже с облака — показват се локални данни",
+        );
+        // Fall back to localStorage (already loaded in initial state)
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    loadFromBackend(actor);
+  }, [actor, isActorFetching]);
+
+  /** Refresh state from backend after mutations */
+  const refreshFromBackend = useCallback(async (): Promise<void> => {
+    if (!actor) return;
+    try {
+      const backendData = await actor.getAllData();
+      setState((prev) => {
+        const newState = buildStateFromBackendData(backendData);
+        newState.selectedDate = prev.selectedDate;
+        saveToStorage(newState);
+        return newState;
+      });
+    } catch (err) {
+      console.error("Backend refresh failed:", err);
+    }
+  }, [actor]);
 
   // Sync inputs when selected date changes
   const handleDateChange = useCallback(
@@ -516,37 +749,77 @@ export default function App() {
     return Number.isNaN(v) ? null : v;
   };
 
-  const handleSaveDay = () => {
+  const handleSaveDay = async () => {
     const current = parseNum(currentInput);
     if (current === null) {
       toast.error("Въведи валидна стойност преди запазване");
       return;
     }
     const savedAt = new Date().toISOString();
+
+    // Optimistic local update first (fast UI)
     const next = updateDay(state, state.selectedDate, current, savedAt);
     setState(next);
     saveToStorage(next);
-    toast.success(
-      `Записано: ${formatCurrency(current)} — ${formatTimeOnly(savedAt)}`,
-    );
+
+    setIsSaving(true);
+    try {
+      if (actor) {
+        await actor.saveDayEntry(state.selectedDate, current, savedAt);
+        await refreshFromBackend();
+      }
+      toast.success(
+        `Записано: ${formatCurrency(current)} — ${formatTimeOnly(savedAt)}`,
+      );
+    } catch (err) {
+      console.error("Backend save failed:", err);
+      toast.warning(
+        `Записано локално: ${formatCurrency(current)} — синхронизацията с облака се провали`,
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleClearDay = () => {
-    const next = clearDay(state, state.selectedDate);
+  const handleClearDay = async () => {
+    const dateToRemove = state.selectedDate;
+
+    // Optimistic local update
+    const next = clearDay(state, dateToRemove);
     setState(next);
     saveToStorage(next);
     setCurrentInput("");
-    toast.info(
-      `Денят ${formatDateFull(state.selectedDate)} е изчистен (включително историята)`,
-    );
+
+    try {
+      if (actor) {
+        await actor.clearDay(dateToRemove);
+        await refreshFromBackend();
+      }
+      toast.info(
+        `Денят ${formatDateFull(dateToRemove)} е изчистен (включително историята)`,
+      );
+    } catch (err) {
+      console.error("Backend clearDay failed:", err);
+      toast.warning("Изчистено локално — синхронизацията с облака се провали");
+    }
   };
 
-  const handleResetAll = () => {
+  const handleResetAll = async () => {
     setState(DEFAULT_STATE);
     saveToStorage(DEFAULT_STATE);
     setCurrentInput("");
     setResetDialogOpen(false);
-    toast.info("Всички данни са нулирани");
+
+    try {
+      if (actor) {
+        await actor.resetAll();
+        await refreshFromBackend();
+      }
+      toast.info("Всички данни са нулирани");
+    } catch (err) {
+      console.error("Backend resetAll failed:", err);
+      toast.warning("Нулирано локално — синхронизацията с облака се провали");
+    }
   };
 
   const handleExportJSON = () => {
@@ -612,7 +885,7 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const parsed = JSON.parse(
           ev.target?.result as string,
@@ -655,7 +928,32 @@ export default function App() {
             ? String(selDay.current)
             : "",
         );
-        toast.success("Данните са импортирани успешно (включително историята)");
+
+        // Sync to backend: reset all, then replay every history entry
+        try {
+          if (actor) {
+            await actor.resetAll();
+            const saveOps: Promise<void>[] = [];
+            for (const d of newState.days) {
+              for (const entry of d.history) {
+                saveOps.push(
+                  actor.saveDayEntry(d.date, entry.value, entry.savedAt),
+                );
+              }
+            }
+            await Promise.all(saveOps);
+            await refreshFromBackend();
+            toast.success("Данните са импортирани и синхронизирани с облака");
+          } else {
+            toast.success(
+              "Данните са импортирани успешно (включително историята)",
+            );
+          }
+        } catch {
+          toast.warning(
+            "Импортирано локално — синхронизацията с облака се провали",
+          );
+        }
       } catch {
         toast.error("Грешка при импорта — невалиден JSON файл");
       } finally {
@@ -675,6 +973,31 @@ export default function App() {
 
   const daysWithData = state.days.filter((d) => d.current !== null).length;
   const totalEntries = state.days.reduce((sum, d) => sum + d.history.length, 0);
+
+  // Loading screen while fetching from backend
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <Toaster position="top-right" theme="dark" />
+        <div className="flex flex-col items-center gap-4 text-center px-4">
+          <div className="w-12 h-12 rounded-xl bg-primary/20 flex items-center justify-center">
+            <BarChart3 className="w-6 h-6 text-primary" />
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 justify-center">
+              <Loader2 className="w-4 h-4 animate-spin text-primary" />
+              <p className="text-sm font-medium text-foreground">
+                Зареждане на данни от облака…
+              </p>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Промо Трекер · 1–11 март 2026
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background bg-grid">
@@ -841,10 +1164,15 @@ export default function App() {
               <div className="flex flex-wrap gap-2 pt-1">
                 <Button
                   onClick={handleSaveDay}
+                  disabled={isSaving}
                   className="flex-1 sm:flex-none gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
                 >
-                  <Save className="w-4 h-4" />
-                  Запази деня
+                  {isSaving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  {isSaving ? "Запазване…" : "Запази деня"}
                 </Button>
                 <Button
                   variant="outline"

@@ -10,7 +10,13 @@ import type { ActorMethod } from '@icp-sdk/core/agent';
 import type { IDL } from '@icp-sdk/core/candid';
 import type { Principal } from '@icp-sdk/core/principal';
 
-export interface _SERVICE {}
+export interface HistoryEntry { 'value' : number, 'savedAt' : string }
+export interface _SERVICE {
+  'clearDay' : ActorMethod<[string], undefined>,
+  'getAllData' : ActorMethod<[], Array<[string, Array<HistoryEntry>]>>,
+  'resetAll' : ActorMethod<[], undefined>,
+  'saveDayEntry' : ActorMethod<[string, number, string], undefined>,
+}
 export declare const idlService: IDL.ServiceClass;
 export declare const idlInitArgs: IDL.Type[];
 export declare const idlFactory: IDL.InterfaceFactory;
